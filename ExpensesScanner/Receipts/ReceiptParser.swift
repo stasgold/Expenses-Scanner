@@ -361,7 +361,12 @@ enum ReceiptParser {
         guard let index = tokens.lastIndex(where: { $0?.marked == true }) ?? tokens.lastIndex(where: { $0 != nil }) else { return text }
         let before = words[..<index].joined(separator: " ")
         if before.contains(where: \.isLetter) { return before }
-        return text.replacingOccurrences(
+        return withoutTaxNotes(text)
+    }
+
+    /// The line without notes on how its price was taxed: "(税込)", "税抜", "消費税率10%".
+    static func withoutTaxNotes(_ text: String) -> String {
+        text.replacingOccurrences(
             of: #"[(（]?\s*(税込み?|税抜き?|内税|外税)\s*[)）]?|消費税率?\s*\d+\s*[%％]"#, with: " ", options: .regularExpression
         )
     }
@@ -793,12 +798,13 @@ enum ReceiptParser {
 
     /// The words of a line without its amounts, quantities, unit prices, codes and VAT classes.
     static func cleanName(_ text: String) -> String {
-        let tokens = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        let tokens = withoutTaxNotes(text).split(whereSeparator: \.isWhitespace).map(String.init)
         var kept: [String] = []
         for token in tokens {
             let lower = token.lowercased()
             if moneyToken(token) != nil { continue }
-            if (token.contains("%") || token.contains("/")) && token.filter(\.isLetter).count < 2 { continue }
+            // "19%", "EUR/kg" go; a name with a percentage in it ("גב.סקי%5לבנה", 5% cheese) stays.
+            if token.contains("/") || (token.contains("%") && token.filter(\.isLetter).count < 2) { continue }
             if ["x", "×", "*", "@", "-", "–", "—", "=", ":"].contains(lower) { continue }
             if lower.range(of: #"^\d{1,3}[x×*@]$"#, options: .regularExpression) != nil { continue }
             if unitWords.contains(lower.trimmingCharacters(in: .punctuationCharacters)) { continue }
