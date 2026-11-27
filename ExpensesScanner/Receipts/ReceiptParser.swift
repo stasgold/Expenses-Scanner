@@ -69,7 +69,19 @@ enum LineGrouper {
                 centres.append(level(piece))
             }
         }
-        return rows.map { ReceiptRow(fragments: $0.sorted { $0.box.x < $1.box.x }) }
+        // Hebrew and Arabic lines read right to left: their pieces go in that order, so the price (on the
+        // left) comes last, as on a left-to-right receipt.
+        return rows.map { pieces in
+            let rightToLeft = isRightToLeft(pieces.map(\.text).joined())
+            return ReceiptRow(fragments: pieces.sorted { rightToLeft ? $0.box.x > $1.box.x : $0.box.x < $1.box.x })
+        }
+    }
+
+    /// Mostly Hebrew or Arabic letters.
+    static func isRightToLeft(_ text: String) -> Bool {
+        let letters = text.unicodeScalars.filter { CharacterSet.letters.contains($0) }
+        let rightToLeft = letters.filter { (0x0590...0x08FF).contains($0.value) || (0xFB1D...0xFEFF).contains($0.value) }
+        return rightToLeft.count * 2 > letters.count
     }
 
     /// The median slope of pieces wide enough to measure it; 0 when there are none or it's implausible.
@@ -357,7 +369,7 @@ enum ReceiptParser {
     /// The text with the spaces between CJK characters taken out, for matching keywords: receipts
     /// print "小 計" and "合 計" spaced out.
     static func label(of text: String) -> String {
-        normalized(text).replacingOccurrences(of: #"(?<=[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}])\s+(?=[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}])"#, with: "", options: .regularExpression)
+        normalized(text).replacingOccurrences(of: #"(?<=[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Hebrew}])\s+(?=[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Hebrew}])"#, with: "", options: .regularExpression)
     }
 
     /// A one- or two-digit whole-unit amount ending the line ("袋 4"): not a price on its own, since
@@ -415,7 +427,7 @@ enum ReceiptParser {
                     plainSubtotal = abs(price)
                 }
                 result.subtotal = plainSubtotal ?? rateSubtotals
-            case .total?, .payment?:
+            case .total?, .payment?, .note?:
                 continue
             case .tax?:
                 result.tax += abs(price)
@@ -511,38 +523,43 @@ enum ReceiptParser {
 
     enum LineCategory: CaseIterable {
         case subtotal, total, tax, tip, service, discount, payment
+        /// A remark about the line above ("המחיר כולל פיקדון 0.30": the price includes a deposit): no amount
+        /// of its own.
+        case note
     }
 
     private static let keywords: [LineCategory: [String]] = [
+        .note: ["המחיר כולל", "price includes", "incl. deposit"],
         .subtotal: [
             "subtotal", "sub total", "sub-total", "zwischensumme", "sous-total", "sous total", "subtotale",
             "subtotaal", "промежуточный итог", "подытог", "小計", "小计", "税込小計", "소계", "ยอดรวมย่อย",
-            "tạm tính", "ara toplam", "suma częściowa", "mezisoučet", "välisumma",
+            "tạm tính", "ara toplam", "suma częściowa", "mezisoučet", "välisumma", "סכום ביניים", "ביניים",
         ],
         .total: [
             "total", "grand total", "totale", "gesamt", "gesamtbetrag", "summe", "importe", "montant", "totaal",
             "итого", "всего", "к оплате", "合計", "合计", "总计", "總計", "税込合計", "お会計", "합계", "총액",
             "รวมทั้งสิ้น", "ยอดรวม", "ยอดสุทธิ", "tổng", "toplam", "razem", "suma", "celkem", "yhteensä",
             "利用金額", "ご利用金額", "お支払金額", "支払金額", "ご請求金額", "請求金額", "お会計金額",
+            "לתשלום", "סה\"כ", "סה״כ", "סך הכל", "סה\"כ לתשלום",
             "amount due", "balance due", "to pay", "a pagar", "à payer", "zu zahlen", "da pagare", "te betalen",
         ],
         .tax: [
             "tax", "sales tax", "vat", "mwst", "ust", "tva", "iva", "btw", "gst", "hst", "pst", "qst", "moms",
             "ндс", "消費税", "税", "增值税", "부가세", "부가가치세", "ภาษี", "thuế", "kdv", "ptu", "dph", "alv",
-            "impuesto", "imposto", "impôt",
+            "impuesto", "imposto", "impôt", "מע\"מ", "מע״מ", "מעמ",
         ],
         .tip: [
             "tip", "gratuity", "trinkgeld", "pourboire", "propina", "mancia", "fooi", "gorjeta", "чаевые",
-            "チップ", "小费", "팁", "ทิป", "bahşiş", "napiwek",
+            "チップ", "小费", "팁", "ทิป", "bahşiş", "napiwek", "טיפ",
         ],
         .service: [
             "service", "service charge", "servizio", "coperto", "cover charge", "serviço", "servicio",
-            "bedienung", "サービス料", "服务费", "봉사료", "ค่าบริการ", "phí dịch vụ", "servis",
+            "bedienung", "サービス料", "服务费", "봉사료", "ค่าบริการ", "phí dịch vụ", "servis", "דמי שירות", "שירות",
         ],
         .discount: [
             "discount", "rabatt", "remise", "réduction", "descuento", "sconto", "korting", "desconto", "скидка",
             "割引", "値引", "折扣", "优惠", "할인", "ส่วนลด", "giảm giá", "indirim", "rabat", "sleva", "coupon",
-            "promo", "voucher", "off",
+            "promo", "voucher", "off", "הנחה", "הנחת",
         ],
         .payment: [
             "cash", "card", "visa", "mastercard", "master card", "amex", "american express", "maestro",
@@ -552,6 +569,8 @@ enum ReceiptParser {
             "お釣り", "お預り", "お預かり", "現金", "クレジット", "现金", "找零", "거스름돈", "현금", "카드",
             "เงินสด", "เงินทอน", "tiền mặt", "tiền thừa", "nakit", "para üstü", "gotówka", "reszta",
             "tendered", "paid", "payment", "auth", "approval", "contactless", "debit", "credit",
+            "מזומן", "אשראי", "כרטיס", "ישראכרט", "ויזה", "מאסטרקארד", "אמריקן אקספרס", "דיינרס", "סיבוס", "תן ביס",
+            "עודף", "שולם",
             "支払", "残高", "電子マネー",
         ],
     ]
@@ -566,16 +585,19 @@ enum ReceiptParser {
     /// subtotal, "MwSt gesamt" a tax line, "Total incl. VAT" a total.
     static func classify(_ label: String) -> LineCategory? {
         var best: (category: LineCategory, start: Int, length: Int)?
-        for category in LineCategory.allCases {
-            for keyword in keywords[category] ?? [] {
-                guard let start = position(of: normalized(keyword), in: label) else { continue }
-                let length = keyword.count
-                if best == nil || start < best!.start || (start == best!.start && length > best!.length) {
-                    best = (category, start, length)
-                }
+        for (category, keyword) in labelKeywords {
+            guard let start = position(of: keyword, in: label) else { continue }
+            let length = keyword.count
+            if best == nil || start < best!.start || (start == best!.start && length > best!.length) {
+                best = (category, start, length)
             }
         }
         return best?.category
+    }
+
+    /// Every keyword written as labels are ("סך הכל" → "סךהכל", as on a spaced-out receipt), worked out once.
+    private static let labelKeywords: [(category: LineCategory, keyword: String)] = LineCategory.allCases.flatMap { category in
+        (keywords[category] ?? []).map { (category, label(of: $0)) }
     }
 
     private static func containsAny(_ label: String, _ words: [String]) -> Bool {
@@ -764,7 +786,10 @@ enum ReceiptParser {
 
     private static let currencyCodes = Set(Locale.commonISOCurrencyCodes)
 
-    private static let unitWords: Set<String> = ["kg", "g", "gr", "lb", "lbs", "l", "ml", "cl", "pcs", "pc", "st", "stk", "ea"]
+    private static let unitWords: Set<String> = [
+        "kg", "g", "gr", "lb", "lbs", "l", "ml", "cl", "pcs", "pc", "st", "stk", "ea",
+        "ליחידה", "יחידה", "יח", "יח'", "ק\"ג", "ק״ג", "לק\"ג", "לק״ג", "קג", "לקג",
+    ]
 
     /// The words of a line without its amounts, quantities, unit prices, codes and VAT classes.
     static func cleanName(_ text: String) -> String {
@@ -773,7 +798,7 @@ enum ReceiptParser {
         for token in tokens {
             let lower = token.lowercased()
             if moneyToken(token) != nil { continue }
-            if token.contains("%") || token.contains("/") { continue }
+            if (token.contains("%") || token.contains("/")) && token.filter(\.isLetter).count < 2 { continue }
             if ["x", "×", "*", "@", "-", "–", "—", "=", ":"].contains(lower) { continue }
             if lower.range(of: #"^\d{1,3}[x×*@]$"#, options: .regularExpression) != nil { continue }
             if unitWords.contains(lower.trimmingCharacters(in: .punctuationCharacters)) { continue }
@@ -790,7 +815,8 @@ enum ReceiptParser {
 
     /// "2 x Beer", "Beer 2 x 3.50", "@278x 2", "2x", "2 Beer" → 2; otherwise 1.
     static func quantity(in text: String) -> Int {
-        for pattern in [#"@\s*\d[\d,.]*\s*[x×]\s*(\d{1,3})(?!\d)"#, #"^\s*(\d{1,3})\s*[x×*]\s"#, #"(\d{1,3})\s*[x×@]\s*\d"#, #"^\s*(\d{1,2})\s+\p{L}"#] {
+        for pattern in [#"@\s*\d[\d,.]*\s*[x×]\s*(\d{1,3})(?!\d)"#, #"^\s*(\d{1,3})\s*[x×*]\s"#, #"(?<![\d.,])(\d{1,3})\s*[x×@]\s*\d"#,
+                        #"\d[.,]\d+\s*[x×]\s*(\d{1,3})(?![\d.,])"#, #"^\s*(\d{1,2})\s+\p{L}"#] {
             if let value = firstCapture(pattern, in: text).flatMap(Int.init), (1...999).contains(value) {
                 return value
             }
@@ -826,7 +852,7 @@ enum ReceiptParser {
     /// Written currencies that only count right next to a number ("1,200円", "350 บาท", "12,50 zł").
     private static let wordCurrencies: [(word: String, currency: CurrencyCode)] = [
         ("円", "JPY"), ("元", "CNY"), ("원", "KRW"), ("บาท", "THB"), ("zł", "PLN"), ("Kč", "CZK"), ("Ft", "HUF"),
-        ("RMB", "CNY"), ("лв", "BGN"),
+        ("RMB", "CNY"), ("лв", "BGN"), ("ש\"ח", "ILS"), ("ש״ח", "ILS"),
     ]
 
     /// The currency the receipt is written in: the most frequent code or symbol. "$" alone says nothing

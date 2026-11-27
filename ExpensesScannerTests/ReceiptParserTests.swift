@@ -435,6 +435,66 @@ struct ReceiptParserTests {
         #expect(receipt.tax == 0)
     }
 
+    /// A Hebrew supermarket receipt: read right to left (price on the left), article codes, weighed items
+    /// ("1.578 ק"ג x 19.90"), deposit notes, promotions as negative lines and a spaced-out "ל ת ש ל ו ם".
+    /// Lines are written here as they sit on the paper, left to right; the grouper puts them in reading order.
+    @Test func hebrewSupermarketReadRightToLeft() {
+        let pieces = receiptRows("""
+        שופרסל בע"מ
+        046474374
+        520022732  ח.צ. 0557652476 עוסק מורשה
+        02159031033635  חשבונית / קבלה
+        לתשלום  תאור  קוד
+        10.90  בזיליקום 100 גרם (  7296073516194
+        גב.סקי%5לבנה מעודנת2  2824640
+        11.74  ליחידה  5.87 x 2
+        עוף שלם טרי ארוז דיל  1303016
+        31.40  לק"ג  19.90 x ק"ג  1.578
+        עגבניות מגי ארוז  7290019600077
+        22.59  לק"ג  18.90 x ק"ג  1.195
+        52.90  P.C.קברנה סוביניון  8802895
+        המחיר כולל פיקדון אריזה זכר בסך 0.30
+        52.90  מרלו 750 P.C מ"ל  8802291
+        המחיר כולל פיקדון אריזה זכר בסך 0.30
+        -15.80  89.40ב2 פקדון יינות P.C לבנים/
+        עגבניה מגי ארוזה (ק)  7290101501237
+        24.95  לק"ג  18.90 x ק"ג  1.320
+        בצל יבש  480
+        11.86  לק"ג  4.90 x ק"ג  2.420
+        -2.42  קטיף 3.90 בצל יבש
+        תפוז למיץ ברשת  964348
+        17.78  לק"ג  7.90 x ק"ג  2.250
+        -4.51  קטיף 5.90 תפוז למיץ ברשת
+        שקית קופה  7296073271260
+        0.30N  ליחידה  0.10 x 3
+        214.59  ל ת ש ל ו ם
+        שולם:
+        100.00  ש50 קופון סיבוס .ע
+        114.59  ישראכרט
+        בקניה זו חסכת 22.73 ש"ח
+        """).flatMap(\.fragments)
+        let receipt = ReceiptParser.parse(LineGrouper.rows(pieces), currency: "EUR", now: now)
+        #expect(receipt.currency == "ILS")
+        #expect(receipt.merchant == "שופרסל בע\"מ")
+        #expect(receipt.items.map(\.amount) == [1090, 1174, 3140, 2259, 5290, 5290, 2495, 1186, 1778, 30])
+        #expect(receipt.items[1].quantity == 2)
+        #expect(receipt.items[2].name == "עוף שלם טרי ארוז דיל")
+        #expect(receipt.items.last?.name == "שקית קופה")
+        #expect(receipt.items.last?.quantity == 3)
+        #expect(receipt.discount == 2273)
+        #expect(receipt.total == 21459)
+        #expect(receipt.mismatch == 0)
+    }
+
+    @Test func rightToLeftLinesAreReadFromTheRight() {
+        #expect(LineGrouper.isRightToLeft("בזיליקום 100 גרם"))
+        #expect(LineGrouper.isRightToLeft("P.C.קברנה סוביניון"))
+        #expect(!LineGrouper.isRightToLeft("Coffee 3.50"))
+        #expect(!LineGrouper.isRightToLeft("10.90"))
+        #expect(ReceiptParser.quantity(in: "5.87 x 2 ליחידה 11.74") == 2)
+        #expect(ReceiptParser.quantity(in: "1.578 19.90 x ק\"ג לק\"ג 31.40") == 1)
+    }
+
     @Test func amountsPrintedSpacedOutAreOneAmount() {
         #expect(ReceiptParser.moneyTokens(in: "¥3, 860").map(\.core) == ["3,860"])
         #expect(ReceiptParser.moneyTokens(in: "¥ 1,200").map(\.core) == ["1,200"])
